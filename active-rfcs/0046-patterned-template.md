@@ -1,7 +1,7 @@
 - Start Date: 2026-03-05
 - Target Major Version: ?
 - Reference Issues: N/A
-- Implementation PR: (leave this empty)
+- Implementation PRs (Draft reference implementation): [compiler / SSR / Vapor](https://github.com/vuejs/core/pull/15531), [language-tools](https://github.com/vuejs/language-tools/pull/6207), [docs](https://github.com/vuejs/docs/pull/3465)
 
 # Summary
 
@@ -25,26 +25,24 @@ type Result =
 const result = ref<Result>({ status: 'loading' })
 </script>
 
-<template>
-  <template v-match="result">
-    <ArticleView
-      v-when="{ status: 'success', data: const article }"
-      :article="article"
-    />
+<template v-match="result">
+  <ArticleView
+    v-when="{ status: 'success', data: const article }"
+    :article="article"
+  />
 
-    <RetryBanner
-      v-when="{ status: 'error', error: const error } if (error.retriable)"
-      :error="error"
-    />
+  <RetryBanner
+    v-when="{ status: 'error', error: const error } if (error.retriable)"
+    :error="error"
+  />
 
-    <ErrorBanner
-      v-when="{ status: 'error', error: const error }"
-      :error="error"
-    />
+  <ErrorBanner
+    v-when="{ status: 'error', error: const error }"
+    :error="error"
+  />
 
-    <LoadingSpinner v-when="{ status: 'loading' }" />
-    <p v-when="_">Unknown result.</p>
-  </template>
+  <LoadingSpinner v-when="{ status: 'loading' }" />
+  <p v-when="_">Unknown result.</p>
 </template>
 ```
 
@@ -118,6 +116,12 @@ This RFC does not attempt to add JavaScript pattern matching to Vue. It proposes
 - An optional `if (<guard>)` suffix acts as a branch guard.
 
 The name `v-when` is recommended over the previous `v-case` direction because it directly mirrors TC39's `match (...) { when ... }` vocabulary and avoids suggesting JavaScript `switch` fallthrough behavior.
+
+## SFC top-level template
+
+An SFC may place `v-match` directly on its top-level `<template>`, as in the basic example. It is equivalent to a plain SFC `<template>` containing one inner `<template v-match>` around the entire template content. No extra DOM wrapper is introduced.
+
+The subject resolves in the component's template scope. Direct children are match arms, each with its own lexical bindings; evaluation order, guards, validation, narrowing, and exhaustive coverage are the same as for an inner match. Other SFC block attributes retain their existing meaning. This does not enable other template directives on the SFC block.
 
 ## Shorthand discussion (deferred)
 
