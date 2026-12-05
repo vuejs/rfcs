@@ -10,29 +10,25 @@ Make `<Suspense>` a stable feature:
 1. **Specify the behavior.** What the root is, what counts as an async dependency, what happens to the content already on screen while new content loads, how events pair up, which lifecycle hooks run while content is pending, and what happens during SSR. Most of this is how `<Suspense>` already behaves, but much of it is not documented.
 2. **Adjust loading, timeout and event behavior.** An async component that shows up inside displayed content after the boundary has resolved renders its own `loadingComponent` instead of being controlled by the boundary. A component with an `async setup()` and no `<Suspense>` ancestor renders once its setup succeeds. `timeout` no longer clears the current content when there is no fallback slot. Every initial render, including hydration, emits `pending`.
 3. **Add error handling:** an `#error` slot and an `@error` event.
+4. **Expose the pending state.** A template ref on `<Suspense>` gives an object with a reactive `pending`, instead of the root node of its content.
 
 # Basic example
 
 ```vue
 <script setup>
-import { ref, shallowRef } from 'vue'
+import { shallowRef, useTemplateRef } from 'vue'
 import Home from './Home.vue' // both pages use top-level await
 import Settings from './Settings.vue'
 
 const page = shallowRef(Home)
-const loading = ref(false)
+const suspense = useTemplateRef('suspense')
 </script>
 
 <template>
   <button @click="page = Settings">Settings</button>
-  <ProgressBar v-if="loading" />
+  <ProgressBar v-if="suspense?.pending" />
 
-  <Suspense
-    :timeout="300"
-    @pending="loading = true"
-    @resolve="loading = false"
-    @error="loading = false"
-  >
+  <Suspense ref="suspense" :timeout="300">
     <component :is="page" />
 
     <template #fallback>
@@ -52,6 +48,7 @@ const loading = ref(false)
 - Initial render: `pending` is emitted and the fallback is shown. Once `Home` is ready it is displayed and `resolve` is emitted.
 - Clicking "Settings": `pending` is emitted. `Home` stays on screen and remains interactive. If `Settings` is not ready within 300 ms, the fallback replaces `Home`. Once `Settings` is ready it is displayed and `resolve` is emitted.
 - If the operation awaited in `Settings` rejects: the `#error` slot is displayed and `error` is emitted. "Retry" creates a new `Settings` instance and runs its setup again.
+- `suspense.pending` is `true` from each `pending` until the matching `resolve` or `error`, so the progress bar shows while either page loads.
 
 # Motivation
 
@@ -196,7 +193,6 @@ The typical case is nested routes: while the outer boundary waits for the new pa
 
 ## Events
 
-
 | Event      | Emitted                                                                                                                                                                                       |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pending`  | before the boundary starts rendering new content: initial render, hydration, root replacement of a resolved boundary; a replacement while already pending does not emit it again              |
@@ -204,10 +200,9 @@ The typical case is nested routes: while the outer boundary waits for the new pa
 | `resolve`  | when the pending cycle ends: the new content is ready, a synchronous render completed, the boundary switched back to the previous content, or the dependencies found during hydration settled |
 | `error`    | when a dependency fails, see "Error handling"                                                                                                                                                 |
 
-
 Rules:
 
-- Every `pending` ends with `resolve`, or with `error` when the boundary handles a failure through its `#error` slot. The one exception is a boundary unmounted while pending: no closing event is emitted. Code that tracks pending boundaries has to remove an unmounted boundary from its count itself.
+- Every `pending` ends with `resolve`, or with `error` when the boundary handles a failure through its `#error` slot. The one exception is a boundary unmounted while pending: no closing event is emitted. Code that tracks pending boundaries through events has to remove an unmounted boundary from its count itself; a template ref (see "Reading the pending state") does not need that.
 - `fallback` is emitted when the boundary starts switching to a provided fallback slot, including an empty one; CSS visibility plays no part. It is not emitted without a fallback slot, nor for a nested boundary inside the new content of a pending parent. Under `<Transition mode="out-in">` the fallback is inserted after the previous content has left, and not at all if the new content becomes ready first.
 - `resolve` means the wait is over, not that the content is on screen: under `<Transition mode="out-in">` the new content is inserted after the previous content has left, and a nested boundary registered as a dependency of its parent gets its content into the document only when the parent reveals.
 - With nesting, when the outer and the inner boundary start pending in the same render, the outer `pending` is emitted first. The order in which they emit `resolve` is not guaranteed: the inner boundary emits `resolve` when its own wait is over, and when it is the outer boundary's last dependency, the outer `resolve` is emitted first.
@@ -215,6 +210,26 @@ Rules:
 - All events are client-only.
 
 For example, when the outer boundary has a fallback slot and its only dependency is a `suspensible` inner boundary with async content, the initial render emits `outer:pending`, `inner:pending`, `outer:fallback`, `outer:resolve`, `inner:resolve`.
+
+## Reading the pending state
+
+A template ref on `<Suspense>` resolves to an object with one read-only, reactive property:
+
+- `pending`: `true` from `pending` until the cycle ends with `resolve`, or with `error` when the boundary handles the failure through its `#error` slot. An `error` emitted without an `#error` slot does not end it.
+
+The object stays the same for the whole life of the boundary. Like any template ref, it is `null` until the boundary has mounted and once it is unmounted, so combining several boundaries needs no cleanup, even for one unmounted while pending:
+
+```vue
+<script setup>
+import { computed, useTemplateRef } from 'vue'
+
+const main = useTemplateRef('main')
+const aside = useTemplateRef('aside')
+const loading = computed(() => !!(main.value?.pending || aside.value?.pending))
+</script>
+```
+
+It serves the component that renders the boundary; a descendant reading its nearest boundary is not covered (see "Alternatives"). Like the events, it is client-only. Today the ref resolves to the root node of the content; to reach that node, or the content's component instance, put the ref on the content.
 
 ## Error handling
 
@@ -300,13 +315,11 @@ onScopeDispose(end)
 
 During client-side rendering, a pending boundary prepares its new content in memory before displaying it. The table lists what runs right away, what is deferred until the content is revealed, and what runs when the content is discarded first. SSR and hydration are covered below.
 
-
 | Stage                | Runs as usual                                                                                                                | Deferred until reveal                                                                                                    | When the content is discarded                                                   |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
 | `setup` not finished | `setup`; `flush: 'pre'` and `flush: 'sync'` watchers registered before the first `await`                                     | `flush: 'post'` watchers registered before the first `await`                                                             | `onBeforeUnmount`, `onScopeDispose`                                             |
 | Built, not revealed  | `setup`, `onBeforeMount`, render; re-renders and `flush: 'pre'` watchers triggered by state changes                          | `onMounted`, `onUpdated`, `flush: 'post'` watchers, template ref assignment (except function refs), `<Transition>` enter | `onBeforeUnmount`, `onScopeDispose`; deferred work and `onUnmounted` do not run |
 | Revealed             | same as without `<Suspense>` (for the exception once it becomes the previous content, see "The previous content stays live") |                                                                                                                          |                                                                                 |
-
 
 The first call of a watcher created with `immediate: true` runs at registration, whatever its `flush`.
 
@@ -371,7 +384,8 @@ A global loading indicator covering the whole navigation belongs to the router's
 - **Hide the previous content instead of unmounting it** while the fallback is displayed. Not adopted: it needs a new prop and a hidden state.
 - **Special handling for updates inside the previous content while the boundary waits**: running its post-render work as usual, leaving its new async dependencies out of the cycle, holding a nested boundary's root replacement and performing it on switch-back. Not adopted: switching to the new content means discarding the previous content, so those updates rarely matter; the wait is usually short, and an update of the previous content during it is an edge case in itself.
 - **Freeze the previous content while pending.** Not adopted: Vue has no state forking, and the previous content must stay interactive. To shield it from new state, pass immutable values or snapshots as props.
-- **Imperative APIs for reading a boundary's state (`useSuspense()`) or registering an async dependency (`waitFor()`).** Not adopted: the boundary's events and `onMounted()` already provide state notifications, and a child component with `async setup()` can represent the asynchronous work while taking part in the existing error-handling and SSR behavior.
+- **Imperative APIs for reading the nearest boundary's state from a descendant (`useSuspense()`) or registering an async dependency (`waitFor()`).** Not adopted: the component that renders a boundary reads its state through a template ref, and a descendant reading its nearest boundary needs a design of its own. A child component with `async setup()` can represent the asynchronous work while taking part in the existing error-handling and SSR behavior.
+- **Expose the pending state through `v-model:pending` or a slot prop.** Not adopted: `v-model` implies that the parent can write the state, and a slot prop is only visible inside the boundary, while the state is usually needed next to it.
 - **Loading and error options on components with `async setup()`**, like those of `defineAsyncComponent`. Not adopted: a local `<Suspense>` with `#fallback` and `#error` slots provides the same states.
 - **Default `timeout` of 0.** Not adopted: with a fallback slot, it would replace the previous content right after a root replacement, breaking the page transitions that rely on keeping it.
 - **A separate `#timeout` slot for a "taking longer than expected" message.** Not adopted: a component in the fallback slot can show that message after a delay.
@@ -391,6 +405,7 @@ This RFC ships in a minor release, which also removes the experimental flag. `#e
 | **`timeout` without a `#fallback` slot** elapses after a root replacement                                                            | the previous content is removed and nothing is displayed until the new content is ready; `fallback` is emitted ([vuejs/core#3986](https://github.com/vuejs/core/issues/3986))                         | the previous content stays until the new content is ready; `timeout` has no effect and `fallback` is not emitted          |
 | **`async setup()` without a `<Suspense>` ancestor**                                                                                  | the component never renders: an empty comment stays in its place, and development warns                                                                                                               | the component renders once its setup succeeds, with an empty comment holding its place until then; the warning is removed |
 | **`onUnmounted` of a component that was never displayed**: removed by `v-if` while the boundary waits                                | `onUnmounted` runs when the new content is displayed, although `onMounted` never did                                                                                                                  | `onUnmounted` does not run; use `onScopeDispose()` for cleanup that must happen anyway                                    |
+| **Template ref on `<Suspense>`**                                                                                                     | resolves to the root node of the displayed content; it is only updated when the component rendering the boundary re-renders, so once the boundary resolves on its own it can point at a removed node  | resolves to an object with a reactive `pending`, the same for the whole life of the boundary                              |
 
 What to check in existing code:
 
@@ -398,3 +413,4 @@ What to check in existing code:
 - To wait for an async component that appears inside displayed content after the boundary has resolved, wrap it in its own `<Suspense>`.
 - To clear the previous content on `timeout` without showing anything, add an empty `<template #fallback />`.
 - `onUnmounted()` only runs for components that were displayed. Move the cleanup of resources acquired in `setup()` from `onUnmounted()` to `onScopeDispose()`, which also runs for a component removed before it was displayed.
+- A template ref on `<Suspense>` no longer gives a DOM node; put the ref on the content instead. A search of public code on GitHub found no ref on `<Suspense>`.
