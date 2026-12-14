@@ -356,7 +356,7 @@ For a server-rendered component, the client hydrates the existing DOM once setup
 ## Combined with other built-ins
 
 - **`<Transition>`.** With `<Transition mode="out-in"><Suspense>`, the new content enters after the previous content has left, and the fallback is also displayed after the leave.
-- **`<KeepAlive>`.** With `<KeepAlive><Suspense :key>`, `<KeepAlive>` caches the content component inside the boundary. On re-entry the content does not load again, the boundary resolves synchronously, and `pending` and `resolve` are emitted as usual. With `<Suspense><KeepAlive><component :is>`, the root is the `<KeepAlive>`, so switching its child is not a root replacement, and an async child that appears after the boundary has resolved shows its own `loadingComponent`.
+- **`<KeepAlive>`.** With `<KeepAlive><Suspense :key>`, `<KeepAlive>` caches the content component inside the boundary. On re-entry the content does not load again, the boundary resolves synchronously, and `pending` and `resolve` are emitted as usual. With `<Suspense><KeepAlive><component :is>`, the root is the `<KeepAlive>`, so switching its child is not a root replacement, and an async child that appears after the boundary has resolved shows its own `loadingComponent`. The `#fallback` and `#error` slots are not cached. Their components are created each time the boundary displays them and unmounted when it stops. Content whose setup failed is unmounted and is not cached either.
 
 These combinations remain supported, and the loading and event rules of this RFC apply inside them as well.
 
