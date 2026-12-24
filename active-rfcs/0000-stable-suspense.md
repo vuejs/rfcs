@@ -345,7 +345,7 @@ On a root replacement where the previous content is kept until the new content i
 4. The new content's `onMounted` hooks run.
 5. The previous content's `onUnmounted` hooks run.
 
-Once the boundary has resolved, switches below the root behave as they do without `<Suspense>`. Template refs point at the new content once the switch is complete.
+Once the boundary has resolved, switches below the root behave as they do without `<Suspense>`. Template refs point at the new content once the switch is complete, with one exception on a root replacement. Function refs of the new content are called while it is being built, and those of the previous content are called with `null` later, when it is unmounted. A function that stores its argument for both, such as `:ref="el => (current = el)"` on the root, therefore ends up with `null`. Use `ref="name"` or `useTemplateRef()` there instead.
 
 ## `async setup()` without a boundary
 
